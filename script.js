@@ -231,6 +231,7 @@ function atualizarApostas() {
   const barraAcoes = document.createElement("div");
   barraAcoes.style.marginBottom = "15px";
   barraAcoes.style.display = "flex";
+  barraAcoes.style.flexWrap = "wrap";
   barraAcoes.style.gap = "10px";
 
   const btnRemoveSel = document.createElement("button");
@@ -243,9 +244,14 @@ function atualizarApostas() {
   btnSelectAll.onclick = toggleTodos;
 
   const btnBaixar = document.createElement("button");
-  btnBaixar.innerText = "Baixar";
+  btnBaixar.innerText = "Baixar JSON";
   btnBaixar.className = "secondary";
   btnBaixar.onclick = baixarApostas;
+
+  const btnBaixarPdf = document.createElement("button");
+  btnBaixarPdf.innerText = "Baixar PDF";
+  btnBaixarPdf.style.background = "#2e7d32";
+  btnBaixarPdf.onclick = baixarApostasPdf;
 
   const btnAnexar = document.createElement("button");
   btnAnexar.innerText = "Anexar";
@@ -255,6 +261,7 @@ function atualizarApostas() {
   barraAcoes.appendChild(btnRemoveSel);
   barraAcoes.appendChild(btnSelectAll);
   barraAcoes.appendChild(btnBaixar);
+  barraAcoes.appendChild(btnBaixarPdf);
   barraAcoes.appendChild(btnAnexar);
 
   // adiciona a barra acima da lista
@@ -269,13 +276,7 @@ function atualizarApostas() {
   }
 
   // 🔵 LISTA DE APOSTAS (organizada do maior prêmio/acertos ao menor)
-  const jogosOrdenados = apostas
-    .map((jogo, idx) => ({
-      jogo,
-      idx,
-      acertos: jogo.reduce((total, num) => total + (numerosSorteados.includes(num) ? 1 : 0), 0)
-    }))
-    .sort((a, b) => (b.acertos - a.acertos) || (a.idx - b.idx));
+  const jogosOrdenados = obterJogosOrdenados();
 
   jogosOrdenados.forEach(({ jogo, idx, acertos }) => {
 
@@ -522,6 +523,23 @@ pdfInput.addEventListener("change", async (ev) => {
   ev.target.value = "";
 });
 
+function obterJogosOrdenados() {
+  return apostas
+    .map((jogo, idx) => ({
+      jogo,
+      idx,
+      acertos: jogo.reduce((total, num) => total + (numerosSorteados.includes(num) ? 1 : 0), 0)
+    }))
+    .sort((a, b) => (b.acertos - a.acertos) || (a.idx - b.idx));
+}
+
+function formatarDataBr(isoDate) {
+  if (!isoDate) return "-";
+  const partes = String(isoDate).split("-");
+  if (partes.length === 3) return `${partes[2]}/${partes[1]}/${partes[0]}`;
+  return isoDate;
+}
+
 function baixarApostas() {
   if (!apostas.length) return alert("Nenhuma aposta para baixar.");
   const blob = new Blob([JSON.stringify(apostas)], { type: "application/json" });
@@ -531,6 +549,154 @@ function baixarApostas() {
   a.download = "apostas.json";
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function textoPremioPdf(acertos) {
+  if (acertos === 6) return "SENA!";
+  if (acertos === 5) return "QUINA!";
+  if (acertos === 4) return "QUADRA!";
+  return `${acertos} ${acertos === 1 ? "acerto" : "acertos"}`;
+}
+
+function abrirImpressaoFallback(jogosOrdenados) {
+  const win = window.open("", "_blank");
+  if (!win) return alert("Não foi possível gerar o PDF. Verifique se pop-ups estão bloqueados.");
+
+  const sorteioHtml = numerosSorteados.length
+    ? `<p><strong>Números sorteados:</strong> ${[...numerosSorteados].sort((a, b) => a - b).map(pad).join(" - ")}</p>`
+    : "";
+
+  const linhasHtml = jogosOrdenados.map(({ jogo, idx, acertos }) => {
+    const nums = jogo.map(n => {
+      const hit = numerosSorteados.includes(n);
+      return `<span style="display:inline-block;padding:4px 8px;margin:2px;border-radius:4px;border:1px solid ${hit ? "#2e7d32" : "#bbb"};background:${hit ? "#d4edda" : "#f7f7f7"};font-weight:${hit ? "bold" : "normal"};">${pad(n)}</span>`;
+    }).join("");
+    const status = numerosSorteados.length ? `<strong>${textoPremioPdf(acertos)}</strong>` : "";
+    return `<div style="margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #eee;"><strong>Jogo ${idx + 1}:</strong> ${nums} ${status}</div>`;
+  }).join("");
+
+  win.document.write(`<!DOCTYPE html><html lang="pt-br"><head><meta charset="utf-8"><title>Minhas Apostas - MS do Milhão</title></head><body style="font-family:Arial,sans-serif;padding:20px;color:#222;"><h2>Conferência de Apostas - MS do Milhão</h2><p><strong>Apostador:</strong> ${currentUser ? currentUser.nome : "-"} | <strong>Concurso:</strong> ${concurso || "-"} | <strong>Data:</strong> ${formatarDataBr(dataSorteio)} | <strong>Total:</strong> ${apostas.length} jogo(s)</p>${sorteioHtml}<hr>${linhasHtml}</body></html>`);
+  win.document.close();
+  win.focus();
+  win.print();
+}
+
+function baixarApostasPdf() {
+  if (!apostas.length) return alert("Nenhuma aposta para baixar.");
+
+  const jogosOrdenados = obterJogosOrdenados();
+
+  if (!window.jspdf || !window.jspdf.jsPDF) {
+    abrirImpressaoFallback(jogosOrdenados);
+    return;
+  }
+
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+
+  const left = 15;
+  const right = 195;
+  const pageHeight = 297;
+  const bottomMargin = 20;
+  let y = 18;
+
+  const checkPageBreak = (neededHeight) => {
+    if (y + neededHeight > pageHeight - bottomMargin) {
+      doc.addPage();
+      y = 18;
+    }
+  };
+
+  // Cabeçalho
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(16);
+  doc.setTextColor(30, 30, 30);
+  doc.text("Conferência de Apostas - MS do Milhão", left, y);
+  y += 8;
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(10);
+  doc.setTextColor(70, 70, 70);
+  const nomeUsuario = currentUser && currentUser.nome ? currentUser.nome : "-";
+  doc.text(`Apostador: ${nomeUsuario}`, left, y);
+  y += 5.5;
+  doc.text(`Concurso: ${concurso || "-"}   |   Data do Sorteio: ${formatarDataBr(dataSorteio)}   |   Total: ${apostas.length} jogo(s)`, left, y);
+  y += 6;
+
+  if (numerosSorteados.length > 0) {
+    const sorteioTexto = [...numerosSorteados].sort((a, b) => a - b).map(pad).join(" - ");
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(46, 125, 50);
+    doc.text(`Números sorteados: ${sorteioTexto}`, left, y);
+    y += 6;
+  }
+
+  doc.setDrawColor(200, 200, 200);
+  doc.line(left, y, right, y);
+  y += 8;
+
+  // Lista de jogos
+  jogosOrdenados.forEach(({ jogo, idx, acertos }) => {
+    checkPageBreak(11);
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.setTextColor(30, 30, 30);
+    doc.text(`Jogo ${idx + 1}:`, left, y);
+
+    const startX = 38;
+    const stepX = 13.5;
+
+    jogo.forEach((num, pos) => {
+      const nx = startX + pos * stepX;
+      const hit = numerosSorteados.includes(num);
+
+      if (hit) {
+        doc.setFillColor(212, 237, 218);
+        doc.setDrawColor(46, 125, 50);
+        doc.roundedRect(nx, y - 4.6, 10.5, 6.5, 1.5, 1.5, "FD");
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(21, 87, 36);
+      } else {
+        doc.setFillColor(248, 249, 250);
+        doc.setDrawColor(185, 185, 185);
+        doc.roundedRect(nx, y - 4.6, 10.5, 6.5, 1.5, 1.5, "FD");
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(40, 40, 40);
+      }
+
+      doc.text(pad(num), nx + 5.25, y, { align: "center" });
+    });
+
+    if (numerosSorteados.length > 0) {
+      const status = textoPremioPdf(acertos);
+      if (acertos === 6) doc.setTextColor(184, 134, 11);
+      else if (acertos === 5) doc.setTextColor(217, 119, 6);
+      else if (acertos === 4) doc.setTextColor(41, 128, 185);
+      else doc.setTextColor(110, 110, 110);
+
+      doc.setFont("helvetica", acertos >= 4 ? "bold" : "normal");
+      doc.setFontSize(9.5);
+      doc.text(status, right, y, { align: "right" });
+    }
+
+    y += 10;
+  });
+
+  // Rodapé com numeração de páginas
+  const totalPages = doc.getNumberOfPages();
+  const geradoEm = new Date().toLocaleString("pt-BR");
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(130, 130, 130);
+    doc.text(`Gerado em ${geradoEm}`, left, 289);
+    doc.text(`Página ${p} de ${totalPages}`, right, 289, { align: "right" });
+  }
+
+  const nomeArquivo = concurso ? `apostas_concurso_${concurso}.pdf` : "apostas.pdf";
+  doc.save(nomeArquivo);
 }
 
 importJsonInput.addEventListener("change", () => {
